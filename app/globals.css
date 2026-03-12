@@ -1,0 +1,46 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: light;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  @apply bg-sand text-slate-900 antialiased;
+  background-image:
+    radial-gradient(circle at 20% 20%, rgba(255, 255, 255, 0.95), transparent 32%),
+    radial-gradient(circle at 80% 0%, rgba(31, 122, 140, 0.12), transparent 26%),
+    linear-gradient(180deg, #fcfaf6 0%, #f4ede2 100%);
+}
+
+* {
+  @apply border-slate-200;
+}
+
+.page-shell {
+  @apply mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8;
+}
+
+.section-title {
+  @apply font-serif text-3xl font-semibold tracking-tight text-slate-900 sm:text-4xl;
+}
+
+.section-copy {
+  @apply max-w-2xl text-sm leading-7 text-slate-600 sm:text-base;
+}
+
+.glass-panel {
+  @apply rounded-[28px] border border-white/60 bg-white/75 shadow-card backdrop-blur;
+}
+
+.hero-overlay {
+  background:
+    linear-gradient(90deg, rgba(9, 26, 29, 0.82) 0%, rgba(9, 26, 29, 0.38) 55%, rgba(9, 26, 29, 0.2) 100%),
+    linear-gradient(180deg, rgba(219, 124, 38, 0.12), rgba(13, 79, 89, 0.28));
+}
+
