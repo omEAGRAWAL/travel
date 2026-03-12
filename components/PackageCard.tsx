@@ -49,6 +49,9 @@ export default function PackageCard({ travelPackage, index = 0 }: PackageCardPro
             <p className="mt-2 text-lg font-semibold text-slate-900">
               {formatPrice(travelPackage.price)}
             </p>
+            <p className="mt-1 text-xs uppercase tracking-[0.2em] text-slate-400">
+              {travelPackage.plans.length} plans available
+            </p>
           </div>
           <Link
             href={`/packages/${travelPackage.slug}`}
@@ -61,4 +64,3 @@ export default function PackageCard({ travelPackage, index = 0 }: PackageCardPro
     </motion.article>
   );
 }
-

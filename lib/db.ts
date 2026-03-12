@@ -6,6 +6,14 @@ declare global {
   var travelAgencyDb: DatabaseSync | undefined;
 }
 
+function hasColumn(db: DatabaseSync, tableName: string, columnName: string) {
+  const columns = db
+    .prepare(`PRAGMA table_info(${tableName})`)
+    .all() as Array<{ name: string }>;
+
+  return columns.some((column) => column.name === columnName);
+}
+
 function resolveDatabasePath() {
   const configuredPath = process.env.DATABASE_URL;
 
@@ -43,6 +51,7 @@ function createDatabase() {
       stayAmenities TEXT NOT NULL,
       food TEXT NOT NULL,
       placesToVisit TEXT NOT NULL,
+      plans TEXT NOT NULL DEFAULT '[]',
       featured INTEGER NOT NULL DEFAULT 0,
       createdAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
@@ -57,7 +66,48 @@ function createDatabase() {
       createdAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
       FOREIGN KEY (packageId) REFERENCES packages(id)
     );
+
+    CREATE TABLE IF NOT EXISTS bookings (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      phone TEXT NOT NULL,
+      email TEXT NOT NULL,
+      travelers INTEGER NOT NULL,
+      startDate TEXT NOT NULL,
+      planId TEXT NOT NULL,
+      planName TEXT NOT NULL,
+      totalPrice INTEGER NOT NULL,
+      notes TEXT,
+      packageId INTEGER NOT NULL,
+      createdAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (packageId) REFERENCES packages(id)
+    );
   `);
+
+  if (!hasColumn(db, "packages", "plans")) {
+    db.exec("ALTER TABLE packages ADD COLUMN plans TEXT NOT NULL DEFAULT '[]';");
+
+    const legacyRows = db
+      .prepare("SELECT id, price FROM packages WHERE plans = '[]' OR plans IS NULL")
+      .all() as Array<{ id: number; price: number }>;
+    const updatePlans = db.prepare("UPDATE packages SET plans = ? WHERE id = ?");
+
+    for (const row of legacyRows) {
+      updatePlans.run(
+        JSON.stringify([
+          {
+            id: "classic",
+            name: "Classic",
+            pricePerPerson: row.price,
+            description: "Default plan imported from the original package price.",
+            perks: ["Hotel stay", "Transfers", "Trip support"],
+            recommended: true,
+          },
+        ]),
+        row.id,
+      );
+    }
+  }
 
   return db;
 }

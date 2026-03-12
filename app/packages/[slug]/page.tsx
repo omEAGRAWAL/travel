@@ -48,6 +48,9 @@ export default async function PackageDetailPage({ params }: PackageDetailPagePro
               <span className="rounded-full border border-white/20 bg-white/10 px-4 py-2">
                 Starts from {formatPrice(travelPackage.price)}
               </span>
+              <span className="rounded-full border border-white/20 bg-white/10 px-4 py-2">
+                {travelPackage.plans.length} plan options
+              </span>
             </div>
           </SectionReveal>
         </div>
@@ -116,13 +119,17 @@ export default async function PackageDetailPage({ params }: PackageDetailPagePro
 
             <div className="glass-panel p-6 sm:p-8">
               <p className="text-sm uppercase tracking-[0.35em] text-surf">Book now</p>
-              <h2 className="mt-3 font-serif text-3xl text-slate-900">Send an enquiry.</h2>
+              <h2 className="mt-3 font-serif text-3xl text-slate-900">Choose a plan and date.</h2>
               <p className="mt-4 text-sm leading-7 text-slate-600">
-                The form stores leads in SQLite through a simple Next.js API route for fast MVP
-                delivery.
+                Compare available package plans, enter the number of travellers, and submit a
+                dated booking request directly into the SQLite-backed admin dashboard.
               </p>
               <div className="mt-6">
-                <BookingForm packageId={travelPackage.id} packageTitle={travelPackage.title} />
+                <BookingForm
+                  packageId={travelPackage.id}
+                  packageTitle={travelPackage.title}
+                  plans={travelPackage.plans}
+                />
               </div>
             </div>
           </SectionReveal>
@@ -156,6 +163,12 @@ export default async function PackageDetailPage({ params }: PackageDetailPagePro
               </span>
             </div>
             <div className="rounded-2xl bg-slate-50 px-4 py-4">
+              <span className="block text-xs uppercase tracking-[0.3em] text-slate-400">Top plan</span>
+              <span className="mt-2 block text-lg font-semibold text-slate-900">
+                {travelPackage.plans.find((plan) => plan.recommended)?.name ?? travelPackage.plans[0]?.name}
+              </span>
+            </div>
+            <div className="rounded-2xl bg-slate-50 px-4 py-4">
               <span className="block text-xs uppercase tracking-[0.3em] text-slate-400">
                 Duration
               </span>
@@ -177,4 +190,3 @@ export default async function PackageDetailPage({ params }: PackageDetailPagePro
     </main>
   );
 }
-

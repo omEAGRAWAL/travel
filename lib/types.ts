@@ -15,6 +15,15 @@ export type PlaceToVisit = {
   image: string;
 };
 
+export type PackagePlan = {
+  id: string;
+  name: string;
+  pricePerPerson: number;
+  description: string;
+  perks: string[];
+  recommended: boolean;
+};
+
 export type TravelPackage = {
   id: number;
   title: string;
@@ -29,6 +38,7 @@ export type TravelPackage = {
   stay: StayInfo;
   food: string[];
   placesToVisit: PlaceToVisit[];
+  plans: PackagePlan[];
   featured: boolean;
 };
 
@@ -36,7 +46,7 @@ export type TravelPackageInput = Omit<TravelPackage, "id">;
 
 export type TravelPackageSummary = Pick<
   TravelPackage,
-  "id" | "title" | "slug" | "destination" | "price" | "duration" | "heroImage"
+  "id" | "title" | "slug" | "destination" | "price" | "duration" | "heroImage" | "plans"
 >;
 
 export type PackageFilters = {
@@ -51,11 +61,22 @@ export type PackageFilterOptions = {
   priceCeilings: number[];
 };
 
-export type LeadInput = {
+export type BookingInput = {
   name: string;
   phone: string;
   email: string;
-  message: string;
+  travelers: number;
+  startDate: string;
+  planId: string;
+  planName: string;
+  totalPrice: number;
+  notes: string;
   packageId: number;
 };
 
+export type BookingRecord = BookingInput & {
+  id: number;
+  packageTitle: string;
+  packageSlug: string;
+  createdAt: string;
+};

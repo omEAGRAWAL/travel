@@ -1,8 +1,12 @@
 import { NextResponse } from "next/server";
-import { createLead, getPackageById } from "@/lib/repository";
+import { createBooking, getPackageById } from "@/lib/repository";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+
+function todayIsoDate() {
+  return new Date().toISOString().slice(0, 10);
+}
 
 export async function POST(request: Request) {
   try {
@@ -17,7 +21,7 @@ export async function POST(request: Request) {
     const name = body.name?.trim();
     const phone = body.phone?.trim();
     const email = body.email?.trim();
-    const message = body.message?.trim() ?? "";
+    const notes = body.message?.trim() ?? "";
     const packageId = Number(body.packageId);
 
     if (!name || !phone || !email || Number.isNaN(packageId)) {
@@ -33,18 +37,24 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Package not found" }, { status: 404 });
     }
 
-    const leadId = await createLead({
+    const defaultPlan = existingPackage.plans[0];
+    const bookingId = await createBooking({
       name,
       phone,
       email,
-      message,
+      travelers: 1,
+      startDate: todayIsoDate(),
+      planId: defaultPlan.id,
+      planName: defaultPlan.name,
+      totalPrice: defaultPlan.pricePerPerson,
+      notes,
       packageId,
     });
 
     return NextResponse.json(
       {
-        message: "Lead created successfully",
-        data: { id: leadId },
+        message: "Lead captured as a booking request",
+        data: { id: bookingId },
       },
       { status: 201 },
     );

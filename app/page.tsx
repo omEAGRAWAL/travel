@@ -40,10 +40,10 @@ export default async function HomePage() {
                 Cloudinary-hosted imagery
               </span>
               <span className="rounded-full border border-white/20 bg-white/10 px-4 py-2">
-                SQLite-backed enquiries
+                Plan-based booking engine
               </span>
               <span className="rounded-full border border-white/20 bg-white/10 px-4 py-2">
-                Scroll-driven motion
+                Admin package dashboard
               </span>
             </div>
           </SectionReveal>
@@ -57,12 +57,12 @@ export default async function HomePage() {
             <h2 className="mt-3 font-serif text-3xl text-slate-900">Minimal stack, clear flow.</h2>
           </div>
           <div className="text-sm leading-7 text-slate-600">
-            Destination browsing, rich package detail pages, and lead capture are covered without a
-            separate backend service.
+            Destination browsing, rich package detail pages, plan-based pricing, and booking
+            capture are covered without a separate backend service.
           </div>
           <div className="text-sm leading-7 text-slate-600">
-            Seeded packages make the app usable immediately, while the data model is simple enough
-            to extend into admin tooling later.
+            Seeded packages make the app usable immediately, and the included admin dashboard lets
+            operators create packages and pricing tiers directly in the app.
           </div>
         </SectionReveal>
       </section>

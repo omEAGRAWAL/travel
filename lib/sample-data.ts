@@ -2,6 +2,35 @@ import type { TravelPackageInput } from "./types";
 
 const baseCloudinary = "https://res.cloudinary.com/demo/image/upload";
 
+function createPlans(basePrice: number) {
+  return [
+    {
+      id: "classic",
+      name: "Classic",
+      pricePerPerson: basePrice,
+      description: "Best for practical travellers who want the full route at the sharpest price.",
+      perks: ["Hotel stay", "Daily breakfast", "Sightseeing transfers"],
+      recommended: false,
+    },
+    {
+      id: "comfort",
+      name: "Comfort",
+      pricePerPerson: basePrice + 3500,
+      description: "Extra room comfort, a smoother transfer setup, and better inclusions.",
+      perks: ["Premium room category", "Breakfast and dinner", "Private transfers"],
+      recommended: true,
+    },
+    {
+      id: "luxury",
+      name: "Luxury",
+      pricePerPerson: basePrice + 9000,
+      description: "Higher-end stays, concierge-style assistance, and premium add-ons.",
+      perks: ["Luxury stay upgrade", "All major meals", "Priority support"],
+      recommended: false,
+    },
+  ];
+}
+
 export const samplePackages: TravelPackageInput[] = [
   {
     title: "Manali Trip",
@@ -67,6 +96,7 @@ export const samplePackages: TravelPackageInput[] = [
         image: `${baseCloudinary}/samples/landscapes/girl-urban-view`,
       },
     ],
+    plans: createPlans(18999),
     featured: true,
   },
   {
@@ -143,6 +173,7 @@ export const samplePackages: TravelPackageInput[] = [
         image: `${baseCloudinary}/samples/landscapes/girl-urban-view`,
       },
     ],
+    plans: createPlans(32999),
     featured: true,
   },
   {
@@ -214,6 +245,7 @@ export const samplePackages: TravelPackageInput[] = [
         image: `${baseCloudinary}/samples/people/jazz`,
       },
     ],
+    plans: createPlans(45999),
     featured: true,
   },
   {
@@ -280,7 +312,7 @@ export const samplePackages: TravelPackageInput[] = [
         image: `${baseCloudinary}/samples/landscapes/girl-urban-view`,
       },
     ],
+    plans: createPlans(24999),
     featured: false,
   },
 ];
-
