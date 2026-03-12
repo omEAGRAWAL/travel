@@ -1,121 +1,136 @@
-import { mkdirSync } from "node:fs";
-import path from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { Pool, type PoolClient, type QueryResult, type QueryResultRow } from "pg";
 
 declare global {
-  var travelAgencyDb: DatabaseSync | undefined;
+  var travelAgencyPool: Pool | undefined;
+  var travelAgencyDbInit: Promise<void> | undefined;
 }
 
-function hasColumn(db: DatabaseSync, tableName: string, columnName: string) {
-  const columns = db
-    .prepare(`PRAGMA table_info(${tableName})`)
-    .all() as Array<{ name: string }>;
+function getDatabaseUrl() {
+  const databaseUrl = process.env.DATABASE_URL?.trim();
 
-  return columns.some((column) => column.name === columnName);
-}
-
-function resolveDatabasePath() {
-  const configuredPath = process.env.DATABASE_URL;
-
-  if (!configuredPath || configuredPath === ":memory:") {
-    return path.join(process.cwd(), "data", "travel-agency.db");
+  if (!databaseUrl) {
+    throw new Error("DATABASE_URL is not set.");
   }
 
-  return path.isAbsolute(configuredPath)
-    ? configuredPath
-    : path.join(process.cwd(), configuredPath.replace(/^\.\//, ""));
+  return databaseUrl;
 }
 
-function createDatabase() {
-  const databasePath = resolveDatabasePath();
-  mkdirSync(path.dirname(databasePath), { recursive: true });
+function createPool() {
+  return new Pool({
+    connectionString: getDatabaseUrl(),
+    max: 10,
+  });
+}
 
-  const db = new DatabaseSync(databasePath);
-  db.exec("PRAGMA journal_mode = WAL;");
-  db.exec("PRAGMA foreign_keys = ON;");
+function getPool() {
+  if (!globalThis.travelAgencyPool) {
+    globalThis.travelAgencyPool = createPool();
+  }
 
-  db.exec(`
+  return globalThis.travelAgencyPool;
+}
+
+async function initializeSchema() {
+  const pool = getPool();
+
+  await pool.query(`
     CREATE TABLE IF NOT EXISTS packages (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      id SERIAL PRIMARY KEY,
       title TEXT NOT NULL,
       slug TEXT NOT NULL UNIQUE,
       destination TEXT NOT NULL,
       price INTEGER NOT NULL,
       duration TEXT NOT NULL,
-      durationDays INTEGER NOT NULL,
-      heroImage TEXT NOT NULL,
-      gallery TEXT NOT NULL,
-      itinerary TEXT NOT NULL,
-      stayHotelName TEXT NOT NULL,
-      stayImages TEXT NOT NULL,
-      stayAmenities TEXT NOT NULL,
-      food TEXT NOT NULL,
-      placesToVisit TEXT NOT NULL,
-      plans TEXT NOT NULL DEFAULT '[]',
-      featured INTEGER NOT NULL DEFAULT 0,
-      createdAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      duration_days INTEGER NOT NULL,
+      hero_image TEXT NOT NULL,
+      gallery JSONB NOT NULL,
+      itinerary JSONB NOT NULL,
+      stay_hotel_name TEXT NOT NULL,
+      stay_images JSONB NOT NULL,
+      stay_amenities JSONB NOT NULL,
+      food JSONB NOT NULL,
+      places_to_visit JSONB NOT NULL,
+      plans JSONB NOT NULL DEFAULT '[]'::jsonb,
+      featured BOOLEAN NOT NULL DEFAULT FALSE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
 
     CREATE TABLE IF NOT EXISTS leads (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      id SERIAL PRIMARY KEY,
       name TEXT NOT NULL,
       phone TEXT NOT NULL,
       email TEXT NOT NULL,
       message TEXT,
-      packageId INTEGER NOT NULL,
-      createdAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      FOREIGN KEY (packageId) REFERENCES packages(id)
+      package_id INTEGER NOT NULL REFERENCES packages(id) ON DELETE CASCADE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
 
     CREATE TABLE IF NOT EXISTS bookings (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      id SERIAL PRIMARY KEY,
       name TEXT NOT NULL,
       phone TEXT NOT NULL,
       email TEXT NOT NULL,
       travelers INTEGER NOT NULL,
-      startDate TEXT NOT NULL,
-      planId TEXT NOT NULL,
-      planName TEXT NOT NULL,
-      totalPrice INTEGER NOT NULL,
+      start_date DATE NOT NULL,
+      plan_id TEXT NOT NULL,
+      plan_name TEXT NOT NULL,
+      total_price INTEGER NOT NULL,
       notes TEXT,
-      packageId INTEGER NOT NULL,
-      createdAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      FOREIGN KEY (packageId) REFERENCES packages(id)
+      package_id INTEGER NOT NULL REFERENCES packages(id) ON DELETE CASCADE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+
+    CREATE INDEX IF NOT EXISTS idx_packages_featured_price
+    ON packages(featured DESC, price ASC);
+
+    CREATE INDEX IF NOT EXISTS idx_packages_destination
+    ON packages(destination);
+
+    CREATE INDEX IF NOT EXISTS idx_packages_duration_days
+    ON packages(duration_days);
+
+    CREATE INDEX IF NOT EXISTS idx_bookings_package_id_created_at
+    ON bookings(package_id, created_at DESC);
+
+    CREATE INDEX IF NOT EXISTS idx_bookings_created_at
+    ON bookings(created_at DESC);
+
+    CREATE INDEX IF NOT EXISTS idx_leads_package_id_created_at
+    ON leads(package_id, created_at DESC);
   `);
-
-  if (!hasColumn(db, "packages", "plans")) {
-    db.exec("ALTER TABLE packages ADD COLUMN plans TEXT NOT NULL DEFAULT '[]';");
-
-    const legacyRows = db
-      .prepare("SELECT id, price FROM packages WHERE plans = '[]' OR plans IS NULL")
-      .all() as Array<{ id: number; price: number }>;
-    const updatePlans = db.prepare("UPDATE packages SET plans = ? WHERE id = ?");
-
-    for (const row of legacyRows) {
-      updatePlans.run(
-        JSON.stringify([
-          {
-            id: "classic",
-            name: "Classic",
-            pricePerPerson: row.price,
-            description: "Default plan imported from the original package price.",
-            perks: ["Hotel stay", "Transfers", "Trip support"],
-            recommended: true,
-          },
-        ]),
-        row.id,
-      );
-    }
-  }
-
-  return db;
 }
 
-export function getDb() {
-  if (!globalThis.travelAgencyDb) {
-    globalThis.travelAgencyDb = createDatabase();
+async function ensureInitialized() {
+  if (!globalThis.travelAgencyDbInit) {
+    globalThis.travelAgencyDbInit = initializeSchema();
   }
 
-  return globalThis.travelAgencyDb;
+  return globalThis.travelAgencyDbInit;
+}
+
+export async function query<T extends QueryResultRow>(
+  text: string,
+  params: unknown[] = [],
+): Promise<QueryResult<T>> {
+  await ensureInitialized();
+  return getPool().query<T>(text, params);
+}
+
+export async function withTransaction<T>(
+  callback: (client: PoolClient) => Promise<T>,
+) {
+  await ensureInitialized();
+  const client = await getPool().connect();
+
+  try {
+    await client.query("BEGIN");
+    const result = await callback(client);
+    await client.query("COMMIT");
+    return result;
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
 }

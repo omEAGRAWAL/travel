@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, useDeferredValue, useState } from "react";
+import { getTodayIsoDate } from "@/lib/date";
 import { formatPrice } from "@/lib/format";
 import type { PackagePlan } from "@/lib/types";
 
@@ -11,10 +12,6 @@ type BookingFormProps = {
 };
 
 type SubmissionState = "idle" | "submitting" | "success" | "error";
-
-function todayIsoDate() {
-  return new Date().toISOString().slice(0, 10);
-}
 
 export default function BookingForm({ packageId, packageTitle, plans }: BookingFormProps) {
   const defaultPlan = plans.find((plan) => plan.recommended) ?? plans[0];
@@ -27,6 +24,7 @@ export default function BookingForm({ packageId, packageTitle, plans }: BookingF
   const travelerCount = Math.max(1, Number(deferredTravelers) || 1);
   const selectedPlan = plans.find((plan) => plan.id === selectedPlanId) ?? defaultPlan;
   const totalPrice = selectedPlan ? selectedPlan.pricePerPerson * travelerCount : 0;
+  const minStartDate = getTodayIsoDate();
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -146,6 +144,7 @@ export default function BookingForm({ packageId, packageTitle, plans }: BookingF
           name="phone"
           type="tel"
           required
+          inputMode="tel"
           placeholder="Phone number"
           className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-surf"
         />
@@ -162,14 +161,17 @@ export default function BookingForm({ packageId, packageTitle, plans }: BookingF
           min={1}
           required
           value={travelers}
-          onChange={(event) => setTravelers(event.target.value)}
+          onChange={(event) => {
+            setTravelers(event.target.value);
+            setState("idle");
+          }}
           className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-surf"
         />
         <input
           name="startDate"
           type="date"
-          min={todayIsoDate()}
-          defaultValue={todayIsoDate()}
+          min={minStartDate}
+          defaultValue={minStartDate}
           required
           className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-surf sm:col-span-2"
         />

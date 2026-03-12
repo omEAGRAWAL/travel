@@ -11,14 +11,6 @@ type CloudinaryUploaderProps = {
 
 type UploadState = "idle" | "uploading" | "success" | "error";
 
-function getCloudinaryConfig() {
-  return {
-    cloudName: process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME ?? "",
-    uploadPreset: process.env.NEXT_PUBLIC_CLOUDINARY_UPLOAD_PRESET ?? "",
-    folder: process.env.NEXT_PUBLIC_CLOUDINARY_UPLOAD_FOLDER ?? "",
-  };
-}
-
 export default function CloudinaryUploader({
   buttonLabel,
   helperText,
@@ -31,13 +23,6 @@ export default function CloudinaryUploader({
 
   async function handleChange(event: ChangeEvent<HTMLInputElement>) {
     const files = Array.from(event.target.files ?? []);
-    const { cloudName, uploadPreset, folder } = getCloudinaryConfig();
-
-    if (!cloudName || !uploadPreset) {
-      setState("error");
-      setMessage("Set NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME and NEXT_PUBLIC_CLOUDINARY_UPLOAD_PRESET.");
-      return;
-    }
 
     if (files.length === 0) {
       return;
@@ -51,24 +36,18 @@ export default function CloudinaryUploader({
         files.map(async (file) => {
           const formData = new FormData();
           formData.append("file", file);
-          formData.append("upload_preset", uploadPreset);
-
-          if (folder) {
-            formData.append("folder", folder);
-          }
-
-          const response = await fetch(`https://api.cloudinary.com/v1_1/${cloudName}/image/upload`, {
+          const response = await fetch("/api/uploads", {
             method: "POST",
             body: formData,
           });
 
-          const data = (await response.json()) as { secure_url?: string; error?: { message?: string } };
+          const data = (await response.json()) as { data?: { url?: string }; error?: string };
 
-          if (!response.ok || !data.secure_url) {
-            throw new Error(data.error?.message ?? "Upload failed");
+          if (!response.ok || !data.data?.url) {
+            throw new Error(data.error ?? "Upload failed");
           }
 
-          return data.secure_url;
+          return data.data.url;
         }),
       );
 

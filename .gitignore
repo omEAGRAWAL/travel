@@ -3,7 +3,13 @@ node_modules
 out
 dist
 *.log
+*.err
+dev-*.log
+dev-*.err
+temp-*
 .env
+.env.local
+.env.*
 data/*.db
 data/*.db-*
 

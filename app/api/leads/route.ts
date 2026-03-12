@@ -1,12 +1,9 @@
 import { NextResponse } from "next/server";
+import { getTodayIsoDate } from "@/lib/date";
 import { createBooking, getPackageById } from "@/lib/repository";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-
-function todayIsoDate() {
-  return new Date().toISOString().slice(0, 10);
-}
 
 export async function POST(request: Request) {
   try {
@@ -43,7 +40,7 @@ export async function POST(request: Request) {
       phone,
       email,
       travelers: 1,
-      startDate: todayIsoDate(),
+      startDate: getTodayIsoDate(),
       planId: defaultPlan.id,
       planName: defaultPlan.name,
       totalPrice: defaultPlan.pricePerPerson,

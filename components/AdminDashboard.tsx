@@ -2,8 +2,15 @@
 
 import { type FormEvent, useEffect, useState } from "react";
 import CloudinaryUploader from "@/components/CloudinaryUploader";
+import PackageCard from "@/components/PackageCard";
 import { formatPrice } from "@/lib/format";
-import type { BookingRecord, TravelPackage, TravelPackageInput } from "@/lib/types";
+import { FALLBACK_IMAGE_SRC, isAllowedImageSrc } from "@/lib/images";
+import type {
+  BookingRecord,
+  TravelPackage,
+  TravelPackageInput,
+  TravelPackageSummary,
+} from "@/lib/types";
 
 type PlanEditorState = {
   id: string;
@@ -40,6 +47,12 @@ type AdminDashboardProps = {
 type FeedbackState = {
   tone: "idle" | "success" | "error";
   message: string;
+};
+
+type FieldGroupProps = {
+  label: string;
+  hint?: string;
+  children: React.ReactNode;
 };
 
 function createEmptyPlan(): PlanEditorState {
@@ -101,6 +114,96 @@ function mergeLineValues(currentValue: string, nextValues: string[]) {
   return [...splitLines(currentValue), ...nextValues].join("\n");
 }
 
+function assertImageSrc(value: string, fieldName: string) {
+  if (!isAllowedImageSrc(value)) {
+    throw new Error(`${fieldName} must be a Cloudinary URL or start with /`);
+  }
+}
+
+function assertImageList(values: string[], fieldName: string) {
+  for (const value of values) {
+    assertImageSrc(value, fieldName);
+  }
+}
+
+function requireValue(value: string, fieldName: string) {
+  const trimmedValue = value.trim();
+
+  if (!trimmedValue) {
+    throw new Error(`${fieldName} is required`);
+  }
+
+  return trimmedValue;
+}
+
+function requireList(values: string[], fieldName: string) {
+  if (values.length === 0) {
+    throw new Error(`${fieldName} must have at least one item`);
+  }
+
+  return values;
+}
+
+function sortPackages(items: TravelPackage[]) {
+  return [...items].sort((left, right) => {
+    if (left.featured !== right.featured) {
+      return Number(right.featured) - Number(left.featured);
+    }
+
+    return left.price - right.price;
+  });
+}
+
+function FieldGroup({ label, hint, children }: FieldGroupProps) {
+  return (
+    <label className="block">
+      <span className="mb-2 block text-sm font-semibold text-slate-900">{label}</span>
+      {children}
+      {hint ? <span className="mt-2 block text-xs text-slate-500">{hint}</span> : null}
+    </label>
+  );
+}
+
+function createPreviewPackageSummary(state: PackageEditorState): TravelPackageSummary {
+  const plans = state.plans
+    .map((plan, index) => ({
+      id: slugify(plan.id || plan.name || `plan-${index + 1}`) || `plan-${index + 1}`,
+      name: plan.name.trim() || `Plan ${index + 1}`,
+      pricePerPerson: Math.max(0, Number(plan.pricePerPerson) || 0),
+      description: plan.description.trim() || "Package plan.",
+      perks: splitLines(plan.perks),
+      recommended: plan.recommended,
+    }))
+    .filter((plan) => plan.name);
+
+  const validPrices = plans
+    .map((plan) => plan.pricePerPerson)
+    .filter((price) => Number.isFinite(price) && price > 0);
+
+  return {
+    id: 0,
+    title: state.title.trim() || "Untitled Journey",
+    slug: slugify(state.slug || state.title) || "preview-package",
+    destination: state.destination.trim() || "Destination",
+    price: validPrices.length > 0 ? Math.min(...validPrices) : 0,
+    duration: state.duration.trim() || "Trip duration",
+    heroImage: isAllowedImageSrc(state.heroImage) ? state.heroImage.trim() : FALLBACK_IMAGE_SRC,
+    plans:
+      plans.length > 0
+        ? plans
+        : [
+            {
+              id: "classic",
+              name: "Classic",
+              pricePerPerson: 0,
+              description: "Package plan.",
+              perks: [],
+              recommended: true,
+            },
+          ],
+  };
+}
+
 function travelPackageToEditorState(travelPackage: TravelPackage): PackageEditorState {
   return {
     title: travelPackage.title,
@@ -133,6 +236,12 @@ function travelPackageToEditorState(travelPackage: TravelPackage): PackageEditor
 }
 
 function editorStateToPayload(state: PackageEditorState): TravelPackageInput {
+  const title = requireValue(state.title, "Title");
+  const destination = requireValue(state.destination, "Destination");
+  const duration = requireValue(state.duration, "Duration");
+  const durationDays = Number(state.durationDays);
+  const heroImage = requireValue(state.heroImage, "Hero image");
+  const stayHotelName = requireValue(state.stayHotelName, "Stay name");
   const itinerary = splitLines(state.itinerary).map((line, index) => {
     const parts = line.split("|").map((part) => part.trim());
     const dayMatch = parts[0]?.match(/\d+/);
@@ -150,14 +259,16 @@ function editorStateToPayload(state: PackageEditorState): TravelPackageInput {
 
   const placesToVisit = splitLines(state.placesToVisit).map((line, index) => {
     const parts = line.split("|").map((part) => part.trim());
+    const name = parts[0];
+    const image = parts.slice(1).join(" | ").trim() || heroImage;
 
-    if (!parts[0] || !parts[1]) {
-      throw new Error(`Place line ${index + 1} must be "Name | Image URL"`);
+    if (!name) {
+      throw new Error(`Place line ${index + 1} must include a place name`);
     }
 
     return {
-      name: parts[0],
-      image: parts.slice(1).join(" | "),
+      name,
+      image,
     };
   });
 
@@ -189,24 +300,35 @@ function editorStateToPayload(state: PackageEditorState): TravelPackageInput {
     };
   });
 
-  const gallery = splitLines(state.gallery);
-  const stayImages = splitLines(state.stayImages);
-  const stayAmenities = splitLines(state.stayAmenities);
-  const food = splitLines(state.food);
+  if (!Number.isInteger(durationDays) || durationDays <= 0) {
+    throw new Error("Duration days must be a whole number greater than 0");
+  }
+
+  const gallery = requireList(splitLines(state.gallery), "Gallery images");
+  const stayImages = requireList(splitLines(state.stayImages), "Stay images");
+  const stayAmenities = requireList(splitLines(state.stayAmenities), "Stay amenities");
+  const food = requireList(splitLines(state.food), "Meals");
   const price = Math.min(...plans.map((plan) => plan.pricePerPerson));
 
+  assertImageSrc(heroImage, "Hero image");
+  assertImageList(gallery, "Gallery images");
+  assertImageList(stayImages, "Stay images");
+  for (const place of placesToVisit) {
+    assertImageSrc(place.image, `Place image for ${place.name}`);
+  }
+
   return {
-    title: state.title.trim(),
-    slug: slugify(state.slug || state.title),
-    destination: state.destination.trim(),
+    title,
+    slug: slugify(state.slug || title),
+    destination,
     price,
-    duration: state.duration.trim(),
-    durationDays: Number(state.durationDays),
-    heroImage: state.heroImage.trim(),
+    duration,
+    durationDays,
+    heroImage,
     gallery,
     itinerary,
     stay: {
-      hotelName: state.stayHotelName.trim(),
+      hotelName: stayHotelName,
       images: stayImages,
       amenities: stayAmenities,
     },
@@ -224,7 +346,6 @@ function formatDateLabel(value: string) {
     return new Intl.DateTimeFormat("en-IN", {
       dateStyle: "medium",
       timeStyle: "short",
-      timeZone: "UTC",
     }).format(new Date(`${normalizedValue}Z`));
   } catch {
     return value;
@@ -249,6 +370,11 @@ export default function AdminDashboard({
   }, [initialBookings, initialPackages]);
 
   const totalPlans = packages.reduce((count, travelPackage) => count + travelPackage.plans.length, 0);
+  const previewPackage = createPreviewPackageSummary(formState);
+  const previewAmenities = splitLines(formState.stayAmenities).slice(0, 3);
+  const previewPlaces = splitLines(formState.placesToVisit).slice(0, 3);
+  const previewRecommendedPlan =
+    previewPackage.plans.find((plan) => plan.recommended) ?? previewPackage.plans[0];
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -279,15 +405,7 @@ export default function AdminDashboard({
           )
         : [data.data, ...packages];
 
-      setPackages(
-        [...nextPackages].sort((left, right) => {
-          if (left.featured !== right.featured) {
-            return Number(right.featured) - Number(left.featured);
-          }
-
-          return left.price - right.price;
-        }),
-      );
+      setPackages(sortPackages(nextPackages));
       setEditingId(data.data.id);
       setFormState(travelPackageToEditorState(data.data));
       setFeedback({
@@ -328,8 +446,8 @@ export default function AdminDashboard({
         throw new Error(data.error ?? "Unable to delete package");
       }
 
-      setPackages(packages.filter((travelPackage) => travelPackage.id !== packageId));
-      setBookings(bookings.filter((booking) => booking.packageId !== packageId));
+      setPackages((current) => current.filter((travelPackage) => travelPackage.id !== packageId));
+      setBookings((current) => current.filter((booking) => booking.packageId !== packageId));
 
       if (editingId === packageId) {
         setEditingId(null);
@@ -496,7 +614,7 @@ export default function AdminDashboard({
           </div>
 
           <div className="mt-6 space-y-4">
-            {packages.map((travelPackage) => {
+            {packages.length > 0 ? packages.map((travelPackage) => {
               const bookingCount = bookings.filter(
                 (booking) => booking.packageId === travelPackage.id,
               ).length;
@@ -560,7 +678,11 @@ export default function AdminDashboard({
                   </div>
                 </article>
               );
-            })}
+            }) : (
+              <div className="rounded-[24px] border border-dashed border-slate-300 bg-slate-50 p-8 text-center text-sm text-slate-600">
+                No packages yet. Create the first package from the editor on the right.
+              </div>
+            )}
           </div>
         </div>
 
@@ -583,55 +705,96 @@ export default function AdminDashboard({
             ) : null}
           </div>
 
-          <form onSubmit={handleSubmit} className="mt-8 space-y-8">
+          <div className="mt-8 grid gap-8 xl:grid-cols-[minmax(0,1fr)_320px]">
+          <form onSubmit={handleSubmit} className="space-y-8">
             <section className="grid gap-4 md:grid-cols-2">
-              <input
-                value={formState.title}
-                onChange={(event) => updateFormField("title", event.target.value)}
-                placeholder="Package title"
-                className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-surf"
-              />
-              <input
-                value={formState.slug}
-                onChange={(event) => updateFormField("slug", event.target.value)}
-                placeholder="Slug"
-                className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-surf"
-              />
-              <input
-                value={formState.destination}
-                onChange={(event) => updateFormField("destination", event.target.value)}
-                placeholder="Destination"
-                className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-surf"
-              />
-              <input
-                value={formState.duration}
-                onChange={(event) => updateFormField("duration", event.target.value)}
-                placeholder="5 Days / 4 Nights"
-                className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-surf"
-              />
-              <input
-                type="number"
-                min={1}
-                value={formState.durationDays}
-                onChange={(event) => updateFormField("durationDays", event.target.value)}
-                placeholder="Duration days"
-                className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-surf"
-              />
-              <label className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-700">
+              <FieldGroup label="Package title">
                 <input
-                  type="checkbox"
-                  checked={formState.featured}
-                  onChange={(event) => updateFormField("featured", event.target.checked)}
-                  className="h-4 w-4 rounded border-slate-300 text-surf focus:ring-surf"
+                  value={formState.title}
+                  onChange={(event) => updateFormField("title", event.target.value)}
+                  placeholder="Package title"
+                  className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-surf"
                 />
-                Mark as featured
-              </label>
-              <input
-                value={formState.heroImage}
-                onChange={(event) => updateFormField("heroImage", event.target.value)}
-                placeholder="Hero image URL"
-                className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-surf md:col-span-2"
-              />
+              </FieldGroup>
+              <FieldGroup
+                label="Slug"
+                hint={`Route preview: /packages/${slugify(formState.slug || formState.title || "package-name")}`}
+              >
+                <input
+                  value={formState.slug}
+                  onChange={(event) => updateFormField("slug", event.target.value)}
+                  placeholder="Slug"
+                  className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-surf"
+                />
+              </FieldGroup>
+              <FieldGroup label="Destination">
+                <input
+                  value={formState.destination}
+                  onChange={(event) => updateFormField("destination", event.target.value)}
+                  placeholder="Destination"
+                  className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-surf"
+                />
+              </FieldGroup>
+              <FieldGroup label="Duration">
+                <input
+                  value={formState.duration}
+                  onChange={(event) => updateFormField("duration", event.target.value)}
+                  placeholder="5 Days / 4 Nights"
+                  className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-surf"
+                />
+              </FieldGroup>
+              <FieldGroup label="Duration days">
+                <input
+                  type="number"
+                  min={1}
+                  value={formState.durationDays}
+                  onChange={(event) => updateFormField("durationDays", event.target.value)}
+                  placeholder="Duration days"
+                  className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-surf"
+                />
+              </FieldGroup>
+              <FieldGroup label="Listing status">
+                <span className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={formState.featured}
+                    onChange={(event) => updateFormField("featured", event.target.checked)}
+                    className="h-4 w-4 rounded border-slate-300 text-surf focus:ring-surf"
+                  />
+                  Mark as featured
+                </span>
+              </FieldGroup>
+              <FieldGroup label="Hero image URL" hint="Use a Cloudinary URL or a local `/image-path`.">
+                <input
+                  value={formState.heroImage}
+                  onChange={(event) => updateFormField("heroImage", event.target.value)}
+                  placeholder="Hero image URL"
+                  className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-surf"
+                />
+              </FieldGroup>
+              <div className="overflow-hidden rounded-[24px] border border-slate-200 bg-slate-50 p-4">
+                <p className="text-sm font-semibold text-slate-900">Quick summary</p>
+                <div className="mt-4 grid gap-3 text-sm text-slate-600">
+                  <div className="rounded-2xl bg-white px-4 py-3">
+                    <span className="text-xs uppercase tracking-[0.2em] text-slate-400">Plans</span>
+                    <p className="mt-2 font-semibold text-slate-900">{formState.plans.length}</p>
+                  </div>
+                  <div className="rounded-2xl bg-white px-4 py-3">
+                    <span className="text-xs uppercase tracking-[0.2em] text-slate-400">Starting at</span>
+                    <p className="mt-2 font-semibold text-slate-900">
+                      {formState.plans.some((plan) => Number(plan.pricePerPerson) > 0)
+                        ? formatPrice(
+                            Math.min(
+                              ...formState.plans
+                                .map((plan) => Number(plan.pricePerPerson))
+                                .filter((price) => Number.isFinite(price) && price > 0),
+                            ),
+                          )
+                        : "Add a plan price"}
+                    </p>
+                  </div>
+                </div>
+              </div>
               <div className="md:col-span-2">
                 <CloudinaryUploader
                   buttonLabel="Upload hero image"
@@ -685,12 +848,14 @@ export default function AdminDashboard({
             </section>
 
             <section className="grid gap-4 md:grid-cols-3">
-              <input
-                value={formState.stayHotelName}
-                onChange={(event) => updateFormField("stayHotelName", event.target.value)}
-                placeholder="Hotel or stay name"
-                className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-surf md:col-span-3"
-              />
+              <FieldGroup label="Hotel or stay name">
+                <input
+                  value={formState.stayHotelName}
+                  onChange={(event) => updateFormField("stayHotelName", event.target.value)}
+                  placeholder="Hotel or stay name"
+                  className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-surf"
+                />
+              </FieldGroup>
               <label className="block">
                 <span className="mb-2 block text-sm font-semibold text-slate-900">
                   Stay amenities
@@ -721,9 +886,12 @@ export default function AdminDashboard({
                   rows={5}
                   value={formState.placesToVisit}
                   onChange={(event) => updateFormField("placesToVisit", event.target.value)}
-                  placeholder="Name | Image URL"
+                  placeholder="Name or Name | Image URL"
                   className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-surf"
                 />
+                <span className="mt-2 block text-xs text-slate-500">
+                  If you skip the image URL, the hero image will be used.
+                </span>
               </label>
             </section>
 
@@ -742,7 +910,7 @@ export default function AdminDashboard({
                 <p className="font-semibold text-slate-900">Formatting guide</p>
                 <p className="mt-3">Use one line per item in every textarea field.</p>
                 <p>Itinerary format: `Day 2 | Sightseeing | Full sentence description`</p>
-                <p>Places format: `Solang Valley | https://...`</p>
+                <p>Places format: `Solang Valley` or `Solang Valley | https://...`</p>
                 <p>Slug will auto-generate from the title if you leave it blank.</p>
               </div>
             </section>
@@ -840,7 +1008,7 @@ export default function AdminDashboard({
                 </p>
               ) : (
                 <span className="text-sm text-slate-500">
-                  Saves directly to the SQLite-backed catalogue.
+                  Saves directly to the Neon-backed catalogue.
                 </span>
               )}
 
@@ -853,6 +1021,106 @@ export default function AdminDashboard({
               </button>
             </div>
           </form>
+
+          <aside className="hidden xl:block">
+            <div className="sticky top-28 space-y-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="text-xs uppercase tracking-[0.3em] text-surf">Live preview</p>
+                  <h3 className="mt-2 font-serif text-2xl text-slate-900">Mobile view</h3>
+                </div>
+                <span className="rounded-full bg-slate-100 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.2em] text-slate-500">
+                  390px
+                </span>
+              </div>
+
+              <div className="mx-auto w-[300px] rounded-[38px] bg-slate-950 p-3 shadow-[0_24px_70px_rgba(15,23,42,0.35)]">
+                <div className="overflow-hidden rounded-[30px] bg-[#f7f2e9]">
+                  <div className="flex items-center justify-between bg-slate-950 px-5 py-3 text-[11px] font-semibold text-white">
+                    <span>9:41</span>
+                    <span>Preview</span>
+                    <span>5G</span>
+                  </div>
+
+                  <div className="max-h-[640px] overflow-y-auto px-3 py-3">
+                    <PackageCard
+                      travelPackage={previewPackage}
+                      index={0}
+                      href={null}
+                      ctaLabel="Preview"
+                      interactive={false}
+                      compact
+                    />
+
+                    <div className="mt-3 space-y-3">
+                      <div className="rounded-[24px] border border-white/70 bg-white/90 p-4 shadow-card">
+                        <p className="text-[11px] uppercase tracking-[0.25em] text-surf">
+                          Snapshot
+                        </p>
+                        <div className="mt-3 grid grid-cols-2 gap-3 text-sm text-slate-600">
+                          <div className="rounded-2xl bg-slate-50 px-3 py-3">
+                            <p className="text-[11px] uppercase tracking-[0.2em] text-slate-400">
+                              Stay
+                            </p>
+                            <p className="mt-2 font-semibold text-slate-900">
+                              {formState.stayHotelName.trim() || "Hotel name"}
+                            </p>
+                          </div>
+                          <div className="rounded-2xl bg-slate-50 px-3 py-3">
+                            <p className="text-[11px] uppercase tracking-[0.2em] text-slate-400">
+                              Top plan
+                            </p>
+                            <p className="mt-2 font-semibold text-slate-900">
+                              {previewRecommendedPlan?.name ?? "Plan"}
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="rounded-[24px] border border-white/70 bg-white/90 p-4 shadow-card">
+                        <p className="text-[11px] uppercase tracking-[0.25em] text-surf">
+                          Highlights
+                        </p>
+                        <div className="mt-3 flex flex-wrap gap-2">
+                          {previewPlaces.length > 0 ? (
+                            previewPlaces.map((line) => (
+                              <span
+                                key={line}
+                                className="rounded-full bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-600"
+                              >
+                                {line.split("|")[0]?.trim() || line}
+                              </span>
+                            ))
+                          ) : (
+                            <span className="rounded-full bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-500">
+                              Add places to visit
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-4 space-y-2">
+                          {previewAmenities.length > 0 ? (
+                            previewAmenities.map((amenity) => (
+                              <div
+                                key={amenity}
+                                className="rounded-2xl bg-slate-50 px-3 py-2 text-sm text-slate-600"
+                              >
+                                {amenity}
+                              </div>
+                            ))
+                          ) : (
+                            <div className="rounded-2xl bg-slate-50 px-3 py-2 text-sm text-slate-500">
+                              Add stay amenities
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </aside>
+          </div>
         </div>
       </section>
 

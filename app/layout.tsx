@@ -31,10 +31,15 @@ export default function RootLayout({
         className={`${headingFont.variable} ${bodyFont.variable} font-sans`}
       >
         <header className="sticky top-0 z-40 border-b border-white/60 bg-sand/85 backdrop-blur">
-          <div className="page-shell flex items-center justify-between gap-4 py-4">
-            <Link href="/" className="font-serif text-2xl text-slate-900">
-              Atlas Trails
-            </Link>
+          <div className="page-shell flex flex-col gap-4 py-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-center justify-between gap-4">
+              <Link href="/" className="font-serif text-2xl text-slate-900">
+                Atlas Trails
+              </Link>
+              <span className="rounded-full border border-white/60 bg-white/80 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.25em] text-slate-500 sm:hidden">
+                Travel CRM
+              </span>
+            </div>
             <nav className="flex flex-wrap items-center gap-2 text-sm font-semibold text-slate-700">
               <Link
                 href="/"

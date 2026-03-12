@@ -1,4 +1,5 @@
 import type { PackagePlan, TravelPackageInput } from "./types";
+import { isAllowedImageSrc } from "./images";
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -16,11 +17,31 @@ function optionalString(value: unknown) {
   return typeof value === "string" ? value.trim() : "";
 }
 
+function requireImageString(value: unknown, fieldName: string) {
+  const parsedValue = requireString(value, fieldName);
+
+  if (!isAllowedImageSrc(parsedValue)) {
+    throw new Error(`${fieldName} must be a Cloudinary URL or a local path starting with /`);
+  }
+
+  return parsedValue;
+}
+
 function requireNumber(value: unknown, fieldName: string) {
   const parsed = Number(value);
 
   if (!Number.isFinite(parsed) || parsed <= 0) {
     throw new Error(`${fieldName} must be a valid number`);
+  }
+
+  return parsed;
+}
+
+function requireInteger(value: unknown, fieldName: string) {
+  const parsed = requireNumber(value, fieldName);
+
+  if (!Number.isInteger(parsed)) {
+    throw new Error(`${fieldName} must be a whole number`);
   }
 
   return parsed;
@@ -42,12 +63,24 @@ function requireStringArray(value: unknown, fieldName: string) {
   return items;
 }
 
+function requireImageStringArray(value: unknown, fieldName: string) {
+  const items = requireStringArray(value, fieldName);
+
+  for (const item of items) {
+    if (!isAllowedImageSrc(item)) {
+      throw new Error(`${fieldName} must only contain Cloudinary URLs or local paths`);
+    }
+  }
+
+  return items;
+}
+
 function parsePlans(value: unknown): PackagePlan[] {
   if (!Array.isArray(value) || value.length === 0) {
     throw new Error("plans must have at least one plan");
   }
 
-  return value.map((plan, index) => {
+  const plans = value.map((plan, index) => {
     if (!isObject(plan)) {
       throw new Error(`plan ${index + 1} is invalid`);
     }
@@ -61,6 +94,12 @@ function parsePlans(value: unknown): PackagePlan[] {
       recommended: Boolean(plan.recommended),
     };
   });
+
+  if (plans.filter((plan) => plan.recommended).length > 1) {
+    throw new Error("Only one plan can be marked as recommended");
+  }
+
+  return plans;
 }
 
 export function parseTravelPackageInput(body: unknown): TravelPackageInput {
@@ -79,7 +118,7 @@ export function parseTravelPackageInput(body: unknown): TravelPackageInput {
         }
 
         return {
-          day: requireNumber(item.day, `itinerary item ${index + 1} day`),
+          day: requireInteger(item.day, `itinerary item ${index + 1} day`),
           title: requireString(item.title, `itinerary item ${index + 1} title`),
           description: requireString(
             item.description,
@@ -101,7 +140,7 @@ export function parseTravelPackageInput(body: unknown): TravelPackageInput {
 
         return {
           name: requireString(place.name, `place ${index + 1} name`),
-          image: requireString(place.image, `place ${index + 1} image`),
+          image: requireImageString(place.image, `place ${index + 1} image`),
         };
       })
     : [];
@@ -116,13 +155,13 @@ export function parseTravelPackageInput(body: unknown): TravelPackageInput {
     destination: requireString(body.destination, "destination"),
     price: requireNumber(body.price, "price"),
     duration: requireString(body.duration, "duration"),
-    durationDays: requireNumber(body.durationDays, "durationDays"),
-    heroImage: requireString(body.heroImage, "heroImage"),
-    gallery: requireStringArray(body.gallery, "gallery"),
+    durationDays: requireInteger(body.durationDays, "durationDays"),
+    heroImage: requireImageString(body.heroImage, "heroImage"),
+    gallery: requireImageStringArray(body.gallery, "gallery"),
     itinerary,
     stay: {
       hotelName: requireString(body.stay.hotelName, "stay.hotelName"),
-      images: requireStringArray(body.stay.images, "stay.images"),
+      images: requireImageStringArray(body.stay.images, "stay.images"),
       amenities: requireStringArray(body.stay.amenities, "stay.amenities"),
     },
     food: requireStringArray(body.food, "food"),

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { getTodayIsoDate } from "@/lib/date";
 import { createBooking, getAllBookings, getPackageById } from "@/lib/repository";
 
 export const runtime = "nodejs";
@@ -48,6 +49,10 @@ export async function POST(request: Request) {
 
     if (!isValidStartDate(startDate)) {
       return NextResponse.json({ error: "startDate must be in YYYY-MM-DD format" }, { status: 400 });
+    }
+
+    if (startDate < getTodayIsoDate()) {
+      return NextResponse.json({ error: "startDate cannot be in the past" }, { status: 400 });
     }
 
     const existingPackage = await getPackageById(packageId);

@@ -1,19 +1,20 @@
 # Atlas Trails MVP
 
-Simple travel agency MVP built with Next.js App Router, Tailwind CSS, Framer Motion, and SQLite.
+Simple travel agency MVP built with Next.js App Router, Tailwind CSS, Framer Motion, and Neon Postgres.
 
 ## Stack
 
 - Next.js App Router
 - Tailwind CSS
 - Framer Motion
-- SQLite via Node `node:sqlite`
+- Neon Postgres via `pg`
 - Cloudinary image URLs
 
 ## Run
 
 ```bash
 npm install
+set DATABASE_URL=postgresql://username:password@host/database?sslmode=require
 npm run seed
 npm run dev
 ```
@@ -26,7 +27,7 @@ Open:
 
 ## Cloudinary Uploads
 
-The admin dashboard supports direct image uploads to Cloudinary for:
+The admin dashboard supports signed image uploads to Cloudinary through a server-side API route for:
 
 - hero images
 - package gallery images
@@ -35,12 +36,9 @@ The admin dashboard supports direct image uploads to Cloudinary for:
 Configure these environment variables before using uploads:
 
 ```bash
-NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME=your_cloud_name
-NEXT_PUBLIC_CLOUDINARY_UPLOAD_PRESET=your_unsigned_preset
-NEXT_PUBLIC_CLOUDINARY_UPLOAD_FOLDER=atlas-trails
+CLOUDINARY_URL=cloudinary://api_key:api_secret@cloud_name
+CLOUDINARY_UPLOAD_FOLDER=atlas-trails
 ```
-
-Create an unsigned upload preset in Cloudinary and use that preset name here.
 
 ## API
 
@@ -68,5 +66,4 @@ app/
 components/
 lib/
 scripts/
-data/
 ```

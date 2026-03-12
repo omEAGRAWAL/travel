@@ -1,4 +1,5 @@
-import { getDb } from "./db";
+import { query, withTransaction } from "./db";
+import { FALLBACK_IMAGE_SRC, sanitizeImageList, sanitizeImageSrc } from "./images";
 import { samplePackages } from "./sample-data";
 import type {
   BookingInput,
@@ -10,6 +11,8 @@ import type {
   TravelPackageInput,
 } from "./types";
 
+type JsonField<T> = T | string;
+
 type PackageRow = {
   id: number;
   title: string;
@@ -19,15 +22,15 @@ type PackageRow = {
   duration: string;
   durationDays: number;
   heroImage: string;
-  gallery: string;
-  itinerary: string;
+  gallery: JsonField<string[]>;
+  itinerary: JsonField<TravelPackage["itinerary"]>;
   stayHotelName: string;
-  stayImages: string;
-  stayAmenities: string;
-  food: string;
-  placesToVisit: string;
-  plans: string;
-  featured: number;
+  stayImages: JsonField<string[]>;
+  stayAmenities: JsonField<string[]>;
+  food: JsonField<string[]>;
+  placesToVisit: JsonField<TravelPackage["placesToVisit"]>;
+  plans: JsonField<PackagePlan[]>;
+  featured: boolean;
 };
 
 type BookingRow = {
@@ -40,15 +43,15 @@ type BookingRow = {
   planId: string;
   planName: string;
   totalPrice: number;
-  notes: string;
+  notes: string | null;
   packageId: number;
   packageTitle: string;
   packageSlug: string;
   createdAt: string;
 };
 
-function parseJson<T>(value: string): T {
-  return JSON.parse(value) as T;
+function parseJson<T>(value: JsonField<T>): T {
+  return typeof value === "string" ? (JSON.parse(value) as T) : value;
 }
 
 function normalizePlanId(value: string) {
@@ -59,19 +62,39 @@ function normalizePlanId(value: string) {
     .replace(/^-+|-+$/g, "");
 }
 
+function normalizeSlug(value: string) {
+  return normalizePlanId(value);
+}
+
 function normalizePlans(plans: PackagePlan[], fallbackPrice: number): PackagePlan[] {
+  const usedIds = new Set<string>();
+  let recommendedAssigned = false;
+
   const cleanedPlans = plans
     .map((plan, index) => {
       const name = plan.name.trim();
-      const planId = normalizePlanId(plan.id || name || `plan-${index + 1}`);
+      const basePlanId =
+        normalizePlanId(plan.id || name || `plan-${index + 1}`) || `plan-${index + 1}`;
+      let planId = basePlanId;
+      let duplicateCount = 1;
+
+      while (usedIds.has(planId)) {
+        duplicateCount += 1;
+        planId = `${basePlanId}-${duplicateCount}`;
+      }
+
+      usedIds.add(planId);
+
+      const recommended = Boolean(plan.recommended) && !recommendedAssigned;
+      recommendedAssigned = recommendedAssigned || recommended;
 
       return {
-        id: planId || `plan-${index + 1}`,
+        id: planId,
         name: name || `Plan ${index + 1}`,
         pricePerPerson: Number(plan.pricePerPerson) || fallbackPrice,
-        description: plan.description.trim(),
+        description: plan.description.trim() || "Package plan.",
         perks: plan.perks.map((perk) => perk.trim()).filter(Boolean),
-        recommended: Boolean(plan.recommended),
+        recommended,
       };
     })
     .filter((plan) => plan.name);
@@ -106,6 +129,15 @@ function mapPackage(row: PackageRow): TravelPackage {
   const plans = normalizePlans(parsedPlans, row.price).sort(
     (left, right) => left.pricePerPerson - right.pricePerPerson,
   );
+  const heroImage = sanitizeImageSrc(row.heroImage, FALLBACK_IMAGE_SRC);
+  const gallery = sanitizeImageList(parseJson<string[]>(row.gallery), heroImage);
+  const stayImages = sanitizeImageList(parseJson<string[]>(row.stayImages), heroImage);
+  const placesToVisit = parseJson<TravelPackage["placesToVisit"]>(row.placesToVisit).map(
+    (place) => ({
+      ...place,
+      image: sanitizeImageSrc(place.image, heroImage),
+    }),
+  );
 
   return {
     id: row.id,
@@ -115,16 +147,16 @@ function mapPackage(row: PackageRow): TravelPackage {
     price: getStartingPrice(plans, row.price),
     duration: row.duration,
     durationDays: row.durationDays,
-    heroImage: row.heroImage,
-    gallery: parseJson<string[]>(row.gallery),
+    heroImage,
+    gallery,
     itinerary: parseJson<TravelPackage["itinerary"]>(row.itinerary),
     stay: {
       hotelName: row.stayHotelName,
-      images: parseJson<string[]>(row.stayImages),
+      images: stayImages,
       amenities: parseJson<string[]>(row.stayAmenities),
     },
     food: parseJson<string[]>(row.food),
-    placesToVisit: parseJson<TravelPackage["placesToVisit"]>(row.placesToVisit),
+    placesToVisit,
     plans,
     featured: Boolean(row.featured),
   };
@@ -149,12 +181,12 @@ function mapBooking(row: BookingRow): BookingRecord {
   };
 }
 
-function ensureSeedData() {
-  const db = getDb();
-  const row = db.prepare("SELECT COUNT(*) as count FROM packages").get() as { count: number };
+async function ensureSeedData() {
+  const result = await query<{ count: string }>("SELECT COUNT(*)::text AS count FROM packages");
+  const count = Number(result.rows[0]?.count ?? "0");
 
-  if (row.count === 0) {
-    seedPackages(samplePackages, { reset: false });
+  if (count === 0) {
+    await seedPackages(samplePackages, { reset: false });
   }
 }
 
@@ -163,10 +195,15 @@ function serializePackage(travelPackage: TravelPackageInput) {
     (left, right) => left.pricePerPerson - right.pricePerPerson,
   );
   const price = getStartingPrice(plans, travelPackage.price);
+  const slug = normalizeSlug(travelPackage.slug);
+
+  if (!slug) {
+    throw new Error("slug is required");
+  }
 
   return {
     title: travelPackage.title.trim(),
-    slug: travelPackage.slug.trim(),
+    slug,
     destination: travelPackage.destination.trim(),
     price,
     duration: travelPackage.duration.trim(),
@@ -180,309 +217,470 @@ function serializePackage(travelPackage: TravelPackageInput) {
     food: JSON.stringify(travelPackage.food),
     placesToVisit: JSON.stringify(travelPackage.placesToVisit),
     plans: JSON.stringify(plans),
-    featured: travelPackage.featured ? 1 : 0,
+    featured: travelPackage.featured,
   };
 }
 
-export function seedPackages(
+function mapRepositoryError(error: unknown) {
+  if (error instanceof Error && error.message.includes("packages_slug_key")) {
+    return new Error("A package with this slug already exists.");
+  }
+
+  return error;
+}
+
+const packageSelect = `
+  SELECT
+    id,
+    title,
+    slug,
+    destination,
+    price,
+    duration,
+    duration_days AS "durationDays",
+    hero_image AS "heroImage",
+    gallery,
+    itinerary,
+    stay_hotel_name AS "stayHotelName",
+    stay_images AS "stayImages",
+    stay_amenities AS "stayAmenities",
+    food,
+    places_to_visit AS "placesToVisit",
+    plans,
+    featured
+  FROM packages
+`;
+
+export async function seedPackages(
   packages: TravelPackageInput[],
   options: { reset?: boolean } = {},
 ) {
-  const db = getDb();
-
-  if (options.reset) {
-    db.exec("DELETE FROM bookings; DELETE FROM leads; DELETE FROM packages;");
-  }
-
-  const insert = db.prepare(`
-    INSERT INTO packages (
-      title,
-      slug,
-      destination,
-      price,
-      duration,
-      durationDays,
-      heroImage,
-      gallery,
-      itinerary,
-      stayHotelName,
-      stayImages,
-      stayAmenities,
-      food,
-      placesToVisit,
-      plans,
-      featured
-    ) VALUES (
-      @title,
-      @slug,
-      @destination,
-      @price,
-      @duration,
-      @durationDays,
-      @heroImage,
-      @gallery,
-      @itinerary,
-      @stayHotelName,
-      @stayImages,
-      @stayAmenities,
-      @food,
-      @placesToVisit,
-      @plans,
-      @featured
-    )
-    ON CONFLICT(slug) DO UPDATE SET
-      title = excluded.title,
-      destination = excluded.destination,
-      price = excluded.price,
-      duration = excluded.duration,
-      durationDays = excluded.durationDays,
-      heroImage = excluded.heroImage,
-      gallery = excluded.gallery,
-      itinerary = excluded.itinerary,
-      stayHotelName = excluded.stayHotelName,
-      stayImages = excluded.stayImages,
-      stayAmenities = excluded.stayAmenities,
-      food = excluded.food,
-      placesToVisit = excluded.placesToVisit,
-      plans = excluded.plans,
-      featured = excluded.featured
-  `);
-
-  try {
-    db.exec("BEGIN");
-
-    for (const travelPackage of packages) {
-      insert.run(serializePackage(travelPackage));
+  await withTransaction(async (client) => {
+    if (options.reset) {
+      await client.query("TRUNCATE TABLE bookings, leads, packages RESTART IDENTITY CASCADE");
     }
 
-    db.exec("COMMIT");
-  } catch (error) {
-    db.exec("ROLLBACK");
-    throw error;
-  }
-}
-
-export async function getAllPackages(filters: PackageFilters = {}) {
-  ensureSeedData();
-  const db = getDb();
-
-  const conditions: string[] = [];
-  const params: Record<string, string | number> = {};
-
-  if (filters.destination) {
-    conditions.push("LOWER(destination) LIKE LOWER(@destination)");
-    params.destination = `%${filters.destination}%`;
-  }
-
-  if (filters.duration) {
-    conditions.push("duration = @duration");
-    params.duration = filters.duration;
-  }
-
-  if (typeof filters.maxPrice === "number" && !Number.isNaN(filters.maxPrice)) {
-    conditions.push("price <= @maxPrice");
-    params.maxPrice = filters.maxPrice;
-  }
-
-  const query = `
-    SELECT * FROM packages
-    ${conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : ""}
-    ORDER BY featured DESC, price ASC
-  `;
-
-  const rows = db.prepare(query).all(params) as PackageRow[];
-  return rows.map(mapPackage);
-}
-
-export async function getFeaturedPackages(limit = 4) {
-  ensureSeedData();
-  const db = getDb();
-  const rows = db
-    .prepare("SELECT * FROM packages WHERE featured = 1 ORDER BY price ASC LIMIT ?")
-    .all(limit) as PackageRow[];
-
-  return rows.map(mapPackage);
-}
-
-export async function getPackageBySlug(slug: string) {
-  ensureSeedData();
-  const db = getDb();
-  const row = db.prepare("SELECT * FROM packages WHERE slug = ?").get(slug) as PackageRow | undefined;
-  return row ? mapPackage(row) : null;
-}
-
-export async function getPackageById(id: number) {
-  ensureSeedData();
-  const db = getDb();
-  const row = db.prepare("SELECT * FROM packages WHERE id = ?").get(id) as PackageRow | undefined;
-  return row ? mapPackage(row) : null;
-}
-
-export async function createPackage(input: TravelPackageInput) {
-  ensureSeedData();
-  const db = getDb();
-  const result = db
-    .prepare(
-      `
+    const statement = `
       INSERT INTO packages (
         title,
         slug,
         destination,
         price,
         duration,
-        durationDays,
-        heroImage,
+        duration_days,
+        hero_image,
         gallery,
         itinerary,
-        stayHotelName,
-        stayImages,
-        stayAmenities,
+        stay_hotel_name,
+        stay_images,
+        stay_amenities,
         food,
-        placesToVisit,
+        places_to_visit,
         plans,
         featured
       ) VALUES (
-        @title,
-        @slug,
-        @destination,
-        @price,
-        @duration,
-        @durationDays,
-        @heroImage,
-        @gallery,
-        @itinerary,
-        @stayHotelName,
-        @stayImages,
-        @stayAmenities,
-        @food,
-        @placesToVisit,
-        @plans,
-        @featured
+        $1,
+        $2,
+        $3,
+        $4,
+        $5,
+        $6,
+        $7,
+        $8::jsonb,
+        $9::jsonb,
+        $10,
+        $11::jsonb,
+        $12::jsonb,
+        $13::jsonb,
+        $14::jsonb,
+        $15::jsonb,
+        $16
       )
-    `,
-    )
-    .run(serializePackage(input));
+      ON CONFLICT (slug) DO UPDATE SET
+        title = EXCLUDED.title,
+        destination = EXCLUDED.destination,
+        price = EXCLUDED.price,
+        duration = EXCLUDED.duration,
+        duration_days = EXCLUDED.duration_days,
+        hero_image = EXCLUDED.hero_image,
+        gallery = EXCLUDED.gallery,
+        itinerary = EXCLUDED.itinerary,
+        stay_hotel_name = EXCLUDED.stay_hotel_name,
+        stay_images = EXCLUDED.stay_images,
+        stay_amenities = EXCLUDED.stay_amenities,
+        food = EXCLUDED.food,
+        places_to_visit = EXCLUDED.places_to_visit,
+        plans = EXCLUDED.plans,
+        featured = EXCLUDED.featured
+    `;
 
-  return getPackageById(Number(result.lastInsertRowid));
+    for (const travelPackage of packages) {
+      const payload = serializePackage(travelPackage);
+
+      await client.query(statement, [
+        payload.title,
+        payload.slug,
+        payload.destination,
+        payload.price,
+        payload.duration,
+        payload.durationDays,
+        payload.heroImage,
+        payload.gallery,
+        payload.itinerary,
+        payload.stayHotelName,
+        payload.stayImages,
+        payload.stayAmenities,
+        payload.food,
+        payload.placesToVisit,
+        payload.plans,
+        payload.featured,
+      ]);
+    }
+  });
 }
 
-export async function updatePackage(id: number, input: TravelPackageInput) {
-  ensureSeedData();
-  const db = getDb();
-  const result = db
-    .prepare(
-      `
-      UPDATE packages
-      SET
-        title = @title,
-        slug = @slug,
-        destination = @destination,
-        price = @price,
-        duration = @duration,
-        durationDays = @durationDays,
-        heroImage = @heroImage,
-        gallery = @gallery,
-        itinerary = @itinerary,
-        stayHotelName = @stayHotelName,
-        stayImages = @stayImages,
-        stayAmenities = @stayAmenities,
-        food = @food,
-        placesToVisit = @placesToVisit,
-        plans = @plans,
-        featured = @featured
-      WHERE id = @id
-    `,
-    )
-    .run({ id, ...serializePackage(input) });
+export async function getAllPackages(filters: PackageFilters = {}): Promise<TravelPackage[]> {
+  await ensureSeedData();
 
-  if (result.changes === 0) {
-    return null;
+  const params: unknown[] = [];
+  const conditions: string[] = [];
+
+  if (filters.destination) {
+    params.push(`%${filters.destination.trim()}%`);
+    conditions.push(`destination ILIKE $${params.length}`);
   }
 
-  return getPackageById(id);
+  if (filters.duration) {
+    params.push(filters.duration);
+    conditions.push(`duration = $${params.length}`);
+  }
+
+  if (typeof filters.maxPrice === "number" && !Number.isNaN(filters.maxPrice)) {
+    params.push(filters.maxPrice);
+    conditions.push(`price <= $${params.length}`);
+  }
+
+  const result = await query<PackageRow>(
+    `
+      ${packageSelect}
+      ${conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : ""}
+      ORDER BY featured DESC, price ASC
+    `,
+    params,
+  );
+
+  return result.rows.map(mapPackage);
 }
 
-export async function deletePackage(id: number) {
-  ensureSeedData();
-  const db = getDb();
-  db.prepare("DELETE FROM bookings WHERE packageId = ?").run(id);
-  db.prepare("DELETE FROM leads WHERE packageId = ?").run(id);
-  const result = db.prepare("DELETE FROM packages WHERE id = ?").run(id);
-  return result.changes > 0;
+export async function getFeaturedPackages(limit = 4): Promise<TravelPackage[]> {
+  await ensureSeedData();
+  const result = await query<PackageRow>(
+    `
+      ${packageSelect}
+      WHERE featured = TRUE
+      ORDER BY price ASC
+      LIMIT $1
+    `,
+    [limit],
+  );
+
+  return result.rows.map(mapPackage);
 }
 
-export async function createBooking(input: BookingInput) {
-  ensureSeedData();
-  const db = getDb();
-  const result = db
-    .prepare(
+export async function getPackageBySlug(slug: string): Promise<TravelPackage | null> {
+  await ensureSeedData();
+  const result = await query<PackageRow>(
+    `
+      ${packageSelect}
+      WHERE slug = $1
+      LIMIT 1
+    `,
+    [slug],
+  );
+
+  return result.rows[0] ? mapPackage(result.rows[0]) : null;
+}
+
+export async function getPackageById(id: number): Promise<TravelPackage | null> {
+  await ensureSeedData();
+  const result = await query<PackageRow>(
+    `
+      ${packageSelect}
+      WHERE id = $1
+      LIMIT 1
+    `,
+    [id],
+  );
+
+  return result.rows[0] ? mapPackage(result.rows[0]) : null;
+}
+
+export async function createPackage(input: TravelPackageInput): Promise<TravelPackage | null> {
+  await ensureSeedData();
+  const payload = serializePackage(input);
+
+  try {
+    const result = await query<PackageRow>(
       `
+        INSERT INTO packages (
+          title,
+          slug,
+          destination,
+          price,
+          duration,
+          duration_days,
+          hero_image,
+          gallery,
+          itinerary,
+          stay_hotel_name,
+          stay_images,
+          stay_amenities,
+          food,
+          places_to_visit,
+          plans,
+          featured
+        ) VALUES (
+          $1,
+          $2,
+          $3,
+          $4,
+          $5,
+          $6,
+          $7,
+          $8::jsonb,
+          $9::jsonb,
+          $10,
+          $11::jsonb,
+          $12::jsonb,
+          $13::jsonb,
+          $14::jsonb,
+          $15::jsonb,
+          $16
+        )
+        RETURNING
+          id,
+          title,
+          slug,
+          destination,
+          price,
+          duration,
+          duration_days AS "durationDays",
+          hero_image AS "heroImage",
+          gallery,
+          itinerary,
+          stay_hotel_name AS "stayHotelName",
+          stay_images AS "stayImages",
+          stay_amenities AS "stayAmenities",
+          food,
+          places_to_visit AS "placesToVisit",
+          plans,
+          featured
+      `,
+      [
+        payload.title,
+        payload.slug,
+        payload.destination,
+        payload.price,
+        payload.duration,
+        payload.durationDays,
+        payload.heroImage,
+        payload.gallery,
+        payload.itinerary,
+        payload.stayHotelName,
+        payload.stayImages,
+        payload.stayAmenities,
+        payload.food,
+        payload.placesToVisit,
+        payload.plans,
+        payload.featured,
+      ],
+    );
+
+    return result.rows[0] ? mapPackage(result.rows[0]) : null;
+  } catch (error) {
+    throw mapRepositoryError(error);
+  }
+}
+
+export async function updatePackage(
+  id: number,
+  input: TravelPackageInput,
+): Promise<TravelPackage | null> {
+  await ensureSeedData();
+  const payload = serializePackage(input);
+
+  try {
+    const result = await query<PackageRow>(
+      `
+        UPDATE packages
+        SET
+          title = $2,
+          slug = $3,
+          destination = $4,
+          price = $5,
+          duration = $6,
+          duration_days = $7,
+          hero_image = $8,
+          gallery = $9::jsonb,
+          itinerary = $10::jsonb,
+          stay_hotel_name = $11,
+          stay_images = $12::jsonb,
+          stay_amenities = $13::jsonb,
+          food = $14::jsonb,
+          places_to_visit = $15::jsonb,
+          plans = $16::jsonb,
+          featured = $17
+        WHERE id = $1
+        RETURNING
+          id,
+          title,
+          slug,
+          destination,
+          price,
+          duration,
+          duration_days AS "durationDays",
+          hero_image AS "heroImage",
+          gallery,
+          itinerary,
+          stay_hotel_name AS "stayHotelName",
+          stay_images AS "stayImages",
+          stay_amenities AS "stayAmenities",
+          food,
+          places_to_visit AS "placesToVisit",
+          plans,
+          featured
+      `,
+      [
+        id,
+        payload.title,
+        payload.slug,
+        payload.destination,
+        payload.price,
+        payload.duration,
+        payload.durationDays,
+        payload.heroImage,
+        payload.gallery,
+        payload.itinerary,
+        payload.stayHotelName,
+        payload.stayImages,
+        payload.stayAmenities,
+        payload.food,
+        payload.placesToVisit,
+        payload.plans,
+        payload.featured,
+      ],
+    );
+
+    return result.rows[0] ? mapPackage(result.rows[0]) : null;
+  } catch (error) {
+    throw mapRepositoryError(error);
+  }
+}
+
+export async function deletePackage(id: number): Promise<boolean> {
+  await ensureSeedData();
+  const result = await query<{ id: number }>(
+    "DELETE FROM packages WHERE id = $1 RETURNING id",
+    [id],
+  );
+
+  return (result.rowCount ?? 0) > 0;
+}
+
+export async function createBooking(input: BookingInput): Promise<number> {
+  await ensureSeedData();
+  const result = await query<{ id: number }>(
+    `
       INSERT INTO bookings (
         name,
         phone,
         email,
         travelers,
-        startDate,
-        planId,
-        planName,
-        totalPrice,
+        start_date,
+        plan_id,
+        plan_name,
+        total_price,
         notes,
-        packageId
+        package_id
       ) VALUES (
-        @name,
-        @phone,
-        @email,
-        @travelers,
-        @startDate,
-        @planId,
-        @planName,
-        @totalPrice,
-        @notes,
-        @packageId
+        $1,
+        $2,
+        $3,
+        $4,
+        $5,
+        $6,
+        $7,
+        $8,
+        $9,
+        $10
       )
+      RETURNING id
     `,
-    )
-    .run(input);
+    [
+      input.name,
+      input.phone,
+      input.email,
+      input.travelers,
+      input.startDate,
+      input.planId,
+      input.planName,
+      input.totalPrice,
+      input.notes,
+      input.packageId,
+    ],
+  );
 
-  return Number(result.lastInsertRowid);
+  return Number(result.rows[0]?.id ?? 0);
 }
 
-export async function getAllBookings() {
-  ensureSeedData();
-  const db = getDb();
-  const rows = db
-    .prepare(
-      `
+export async function getAllBookings(): Promise<BookingRecord[]> {
+  await ensureSeedData();
+  const result = await query<BookingRow>(
+    `
       SELECT
-        bookings.*,
-        packages.title AS packageTitle,
-        packages.slug AS packageSlug
+        bookings.id,
+        bookings.name,
+        bookings.phone,
+        bookings.email,
+        bookings.travelers,
+        bookings.start_date::text AS "startDate",
+        bookings.plan_id AS "planId",
+        bookings.plan_name AS "planName",
+        bookings.total_price AS "totalPrice",
+        bookings.notes,
+        bookings.package_id AS "packageId",
+        packages.title AS "packageTitle",
+        packages.slug AS "packageSlug",
+        TO_CHAR(bookings.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS') AS "createdAt"
       FROM bookings
-      INNER JOIN packages ON packages.id = bookings.packageId
-      ORDER BY bookings.createdAt DESC
+      INNER JOIN packages ON packages.id = bookings.package_id
+      ORDER BY bookings.created_at DESC
     `,
-    )
-    .all() as BookingRow[];
+  );
 
-  return rows.map(mapBooking);
+  return result.rows.map(mapBooking);
 }
 
 export async function getPackageFilterOptions(): Promise<PackageFilterOptions> {
-  ensureSeedData();
-  const db = getDb();
-  const destinationRows = db
-    .prepare("SELECT DISTINCT destination FROM packages ORDER BY destination ASC")
-    .all() as { destination: string }[];
-  const durationRows = db
-    .prepare("SELECT DISTINCT duration, durationDays FROM packages ORDER BY durationDays ASC")
-    .all() as { duration: string; durationDays: number }[];
-  const priceRows = db.prepare("SELECT DISTINCT price FROM packages ORDER BY price ASC").all() as {
-    price: number;
-  }[];
+  await ensureSeedData();
+
+  const [destinationRows, durationRows, priceRows] = await Promise.all([
+    query<{ destination: string }>(
+      "SELECT DISTINCT destination FROM packages ORDER BY destination ASC",
+    ),
+    query<{ duration: string; durationDays: number }>(
+      `
+        SELECT DISTINCT duration, duration_days AS "durationDays"
+        FROM packages
+        ORDER BY duration_days ASC
+      `,
+    ),
+    query<{ price: number }>("SELECT DISTINCT price FROM packages ORDER BY price ASC"),
+  ]);
 
   return {
-    destinations: destinationRows.map((row) => row.destination),
-    durations: durationRows.map((row) => row.duration),
-    priceCeilings: priceRows.map((row) => row.price),
+    destinations: destinationRows.rows.map((row) => row.destination),
+    durations: durationRows.rows.map((row) => row.duration),
+    priceCeilings: priceRows.rows.map((row) => row.price),
   };
 }
